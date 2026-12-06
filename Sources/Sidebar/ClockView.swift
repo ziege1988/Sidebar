@@ -44,17 +44,22 @@ struct ClockFace: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            AnalogClock(date: context.date, showSeconds: settings.clockShowSeconds,
-                        showDate: settings.clockShowDate, palette: palette)
-        }
-        .frame(width: CGFloat(settings.clockSize), height: CGFloat(settings.clockSize))
-        .overlay {
-            // Siri-Knopf mitten im Zifferblatt, zwischen 12 Uhr und Zeigerachse
-            if SiriButtonLayout.visible(settings) {
-                SiriOrbButton(diameter: SiriButtonLayout.diameter(settings))
-                    .offset(y: -SiriButtonLayout.offsetUp(settings))
+            // Ebenen: Zifferblatt – Siri-Knopf – Zeiger. So laufen die Zeiger vor dem Knopf vorbei.
+            ZStack {
+                AnalogClock(date: context.date, showSeconds: settings.clockShowSeconds,
+                            showDate: settings.clockShowDate, palette: palette, layer: .dial)
+                // Siri-Knopf mitten im Zifferblatt, zwischen 12 Uhr und Zeigerachse
+                if SiriButtonLayout.visible(settings) {
+                    SiriOrbButton(diameter: SiriButtonLayout.diameter(settings))
+                        .offset(y: -SiriButtonLayout.offsetUp(settings))
+                }
+                // Zeiger nur zeichnen, Klicks gehen durch auf Knopf bzw. Uhr
+                AnalogClock(date: context.date, showSeconds: settings.clockShowSeconds,
+                            showDate: settings.clockShowDate, palette: palette, layer: .hands)
+                    .allowsHitTesting(false)
             }
         }
+        .frame(width: CGFloat(settings.clockSize), height: CGFloat(settings.clockSize))
         .contentShape(Circle())
         .onTapGesture {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calendar.app"))
@@ -71,9 +76,15 @@ struct AnalogClock: View {
     let showSeconds: Bool
     var showDate = false
     let palette: Palette
+    /// Was gezeichnet wird – getrennt, damit zwischen Zifferblatt und Zeigern etwas liegen kann (Siri-Knopf).
+    var layer: Layer = .all
+
+    enum Layer { case all, dial, hands }
 
     var body: some View {
         Canvas { context, size in
+            let drawDial = layer != .hands
+            let drawHands = layer != .dial
             let radius = min(size.width, size.height) / 2
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
 
@@ -113,88 +124,93 @@ struct AnalogClock: View {
                 context.fill(dark, with: .color(Palette.goldDark))
             }
 
-            // Zifferblatt mit Sonnenschliff: Mitte heller, Rand etwas dunkler, feine Strahlen
-            let faceHex = palette.clockFaceHex
-            context.fill(circle(radius), with: .radialGradient(
-                Gradient(colors: [Color(hex: Palette.mix(faceHex, 0xFFFFFF, 0.45)),
-                                  Color(hex: faceHex),
-                                  Color(hex: Palette.mix(faceHex, 0x000000, 0.08))]),
-                center: CGPoint(x: center.x, y: center.y - radius * 0.16),
-                startRadius: 0, endRadius: radius * 1.15))
-            if radius >= 30 {
-                for ray in 0..<120 {
-                    line(point(Double(ray) / 120, radius * 0.1), point(Double(ray) / 120, radius * 0.97),
-                         width: max(0.4, radius * 0.01),
-                         color: Color.white.opacity(ray % 2 == 0 ? 0.09 : 0.035))
-                }
-            }
-
-            // Feine Minutenpunkte
-            if radius >= 36 {
-                for minute in 0..<60 where minute % 5 != 0 {
-                    context.fill(circle(max(0.35, radius * 0.008), at: point(Double(minute) / 60, radius * 0.92)),
-                                 with: .color(Color.black.opacity(0.4)))
-                }
-            }
-
-            // Goldene Stab-Markierungen an jeder Stunde
-            for hour in 0..<12 {
-                let fraction = Double(hour) / 12
-                let inner = point(fraction, radius * 0.72)
-                let outer = point(fraction, radius * 0.87)
-                line(inner, outer, width: max(1.4, radius * 0.034), color: Palette.goldDark)
-                line(inner, outer, width: max(0.8, radius * 0.022), color: Palette.gold)
-            }
-
-            // Datum: drei kleine Klapptafeln (Tag / Monat / Jahr) zwischen Uhrmitte und unteren Stundenstrichen.
-            // Alles wird direkt in diesen einen Zeichenkontext gemalt (kein verschachtelter Ebenen-Kontext) –
-            // die Durchsichtigkeit steckt in den Farben.
-            if showDate && radius >= 40 {
-                let day = Calendar.current.dateComponents([.day, .month, .year], from: date)
-                let texts = [String(format: "%02d", day.day ?? 1), String(format: "%02d", day.month ?? 1),
-                             String(format: "%02d", (day.year ?? 2000) % 100)]
-                let alpha = 0.78
-                let h = radius * 0.18
-                let w = h * 0.98
-                let gap = h * 0.42
-                let total = w * 3 + gap * 2
-                let top = center.y + radius * 0.26
-                let mid = top + h / 2
-                var x = center.x - total / 2
-                let font = Font.custom("AvenirNextCondensed-Regular", size: h * 0.66)
-                let slashFont = Font.custom("AvenirNextCondensed-Regular", size: h * 0.7)
-                for (index, text) in texts.enumerated() {
-                    let r = h * 0.09
-                    let upper = Path(roundedRect: CGRect(x: x, y: top, width: w, height: h / 2), cornerRadius: r)
-                    let lower = Path(roundedRect: CGRect(x: x, y: mid, width: w, height: h / 2), cornerRadius: r)
-                    context.fill(upper, with: .linearGradient(
-                        Gradient(colors: [Color(hex: 0x3B3C3F).opacity(alpha), Color(hex: 0x2D2E30).opacity(alpha)]),
-                        startPoint: CGPoint(x: x, y: top), endPoint: CGPoint(x: x, y: mid)))
-                    context.fill(lower, with: .linearGradient(
-                        Gradient(colors: [Color(hex: 0x262729).opacity(alpha), Color(hex: 0x303134).opacity(alpha)]),
-                        startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: top + h)))
-                    context.stroke(Path(roundedRect: CGRect(x: x, y: top, width: w, height: h), cornerRadius: r),
-                                   with: .color(Color(hex: 0x151618).opacity(alpha)), lineWidth: max(0.5, h * 0.025))
-                    context.draw(context.resolve(Text(text).font(font)
-                                                    .foregroundColor(Color(hex: 0xF1EFE9).opacity(alpha))),
-                                 at: CGPoint(x: x + w / 2, y: mid + h * 0.02), anchor: .center)
-                    line(CGPoint(x: x, y: mid), CGPoint(x: x + w, y: mid), width: max(0.5, h * 0.03),
-                         color: Color(hex: 0x141517).opacity(alpha))
-                    // Scharnier-Klammern an den Seiten
-                    let cw = h * 0.08, ch = h * 0.2
-                    for sx in [x - cw * 0.7, x + w - cw * 0.3] {
-                        context.fill(Path(roundedRect: CGRect(x: sx, y: mid - ch / 2, width: cw, height: ch),
-                                          cornerRadius: cw * 0.4), with: .color(Color(hex: 0x1D1E20).opacity(alpha)))
-                    }
-                    x += w
-                    if index < 2 {
-                        context.draw(context.resolve(Text("/").font(slashFont)
-                                                        .foregroundColor(Color(hex: 0x3A3B3E).opacity(alpha))),
-                                     at: CGPoint(x: x + gap / 2, y: mid), anchor: .center)
-                        x += gap
+            if drawDial {
+                // Zifferblatt mit Sonnenschliff: Mitte heller, Rand etwas dunkler, feine Strahlen
+                let faceHex = palette.clockFaceHex
+                context.fill(circle(radius), with: .radialGradient(
+                    Gradient(colors: [Color(hex: Palette.mix(faceHex, 0xFFFFFF, 0.45)),
+                                      Color(hex: faceHex),
+                                      Color(hex: Palette.mix(faceHex, 0x000000, 0.08))]),
+                    center: CGPoint(x: center.x, y: center.y - radius * 0.16),
+                    startRadius: 0, endRadius: radius * 1.15))
+                if radius >= 30 {
+                    for ray in 0..<120 {
+                        line(point(Double(ray) / 120, radius * 0.1), point(Double(ray) / 120, radius * 0.97),
+                             width: max(0.4, radius * 0.01),
+                             color: Color.white.opacity(ray % 2 == 0 ? 0.09 : 0.035))
                     }
                 }
+
+                // Feine Minutenpunkte
+                if radius >= 36 {
+                    for minute in 0..<60 where minute % 5 != 0 {
+                        context.fill(circle(max(0.35, radius * 0.008), at: point(Double(minute) / 60, radius * 0.92)),
+                                     with: .color(Color.black.opacity(0.4)))
+                    }
+                }
+
+                // Goldene Stab-Markierungen an jeder Stunde
+                for hour in 0..<12 {
+                    let fraction = Double(hour) / 12
+                    let inner = point(fraction, radius * 0.72)
+                    let outer = point(fraction, radius * 0.87)
+                    line(inner, outer, width: max(1.4, radius * 0.034), color: Palette.goldDark)
+                    line(inner, outer, width: max(0.8, radius * 0.022), color: Palette.gold)
+                }
+
+                // Datum: drei kleine Klapptafeln (Tag / Monat / Jahr) zwischen Uhrmitte und unteren Stundenstrichen.
+                // Alles wird direkt in diesen einen Zeichenkontext gemalt (kein verschachtelter Ebenen-Kontext) –
+                // die Durchsichtigkeit steckt in den Farben.
+                if showDate && radius >= 40 {
+                    let day = Calendar.current.dateComponents([.day, .month, .year], from: date)
+                    let texts = [String(format: "%02d", day.day ?? 1), String(format: "%02d", day.month ?? 1),
+                                 String(format: "%02d", (day.year ?? 2000) % 100)]
+                    let alpha = 0.78
+                    let h = radius * 0.18
+                    let w = h * 0.98
+                    let gap = h * 0.42
+                    let total = w * 3 + gap * 2
+                    let top = center.y + radius * 0.26
+                    let mid = top + h / 2
+                    var x = center.x - total / 2
+                    let font = Font.custom("AvenirNextCondensed-Regular", size: h * 0.66)
+                    let slashFont = Font.custom("AvenirNextCondensed-Regular", size: h * 0.7)
+                    for (index, text) in texts.enumerated() {
+                        let r = h * 0.09
+                        let upper = Path(roundedRect: CGRect(x: x, y: top, width: w, height: h / 2), cornerRadius: r)
+                        let lower = Path(roundedRect: CGRect(x: x, y: mid, width: w, height: h / 2), cornerRadius: r)
+                        context.fill(upper, with: .linearGradient(
+                            Gradient(colors: [Color(hex: 0x3B3C3F).opacity(alpha), Color(hex: 0x2D2E30).opacity(alpha)]),
+                            startPoint: CGPoint(x: x, y: top), endPoint: CGPoint(x: x, y: mid)))
+                        context.fill(lower, with: .linearGradient(
+                            Gradient(colors: [Color(hex: 0x262729).opacity(alpha), Color(hex: 0x303134).opacity(alpha)]),
+                            startPoint: CGPoint(x: x, y: mid), endPoint: CGPoint(x: x, y: top + h)))
+                        context.stroke(Path(roundedRect: CGRect(x: x, y: top, width: w, height: h), cornerRadius: r),
+                                       with: .color(Color(hex: 0x151618).opacity(alpha)), lineWidth: max(0.5, h * 0.025))
+                        context.draw(context.resolve(Text(text).font(font)
+                                                        .foregroundColor(Color(hex: 0xF1EFE9).opacity(alpha))),
+                                     at: CGPoint(x: x + w / 2, y: mid + h * 0.02), anchor: .center)
+                        line(CGPoint(x: x, y: mid), CGPoint(x: x + w, y: mid), width: max(0.5, h * 0.03),
+                             color: Color(hex: 0x141517).opacity(alpha))
+                        // Scharnier-Klammern an den Seiten
+                        let cw = h * 0.08, ch = h * 0.2
+                        for sx in [x - cw * 0.7, x + w - cw * 0.3] {
+                            context.fill(Path(roundedRect: CGRect(x: sx, y: mid - ch / 2, width: cw, height: ch),
+                                              cornerRadius: cw * 0.4), with: .color(Color(hex: 0x1D1E20).opacity(alpha)))
+                        }
+                        x += w
+                        if index < 2 {
+                            context.draw(context.resolve(Text("/").font(slashFont)
+                                                            .foregroundColor(Color(hex: 0x3A3B3E).opacity(alpha))),
+                                         at: CGPoint(x: x + gap / 2, y: mid), anchor: .center)
+                            x += gap
+                        }
+                    }
+                }
+
             }
+
+            guard drawHands else { return }
 
             // Zeiger
             let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
