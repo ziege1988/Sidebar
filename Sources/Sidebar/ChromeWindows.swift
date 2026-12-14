@@ -177,6 +177,8 @@ final class ChromeWindows {
         var lastMouse: NSPoint?
         /// wie viele Prüfungen in Folge das Fenster an derselben Stelle lag
         var calm = 0
+        /// Wurde das Fenster gerade mit der Maus gezogen? (nur dann gilt „Füllen auf dem Bildschirm der Maus“)
+        var dragged = false
     }
 
     private var tracked: [Tracked] = []
@@ -445,20 +447,26 @@ final class ChromeWindows {
                 tracked[index].lastFrame = window.frame
                 tracked[index].lastMouse = mouse
                 tracked[index].calm = 0
+                if mouseDown { tracked[index].dragged = true }
                 continue
             }
             tracked[index].calm += 1
             if mouseDown { continue }
-            // 0. Bildschirmfüllend eingerastet, aber auf dem falschen Bildschirm (macOS richtet sich nach dem Fenster, nicht
-            //    nach der Maus): auf den Bildschirm der Maus legen
-            if entry.calm >= 1, let fill = ChromeBounds.retargetedFill(window.frame, mouse: NSEvent.mouseLocation, screens: screens, visible: visible),
+            // 0. Gerade mit der Maus an den oberen Rand gezogen und bildschirmfüllend eingerastet, aber auf dem falschen
+            //    Bildschirm (macOS richtet sich nach dem Fenster, nicht nach der Maus): auf den Bildschirm der Maus legen.
+            //    Nur direkt nach dem Ziehen und mit der Maus beim Loslassen – sonst sprang ein ruhig liegendes Vollbild-Fenster
+            //    auf den anderen Bildschirm, sobald die Maus dort nur in die Menüleiste fuhr.
+            if entry.dragged, entry.calm >= 1, entry.calm <= 3, let releasedAt = entry.lastMouse,
+               let fill = ChromeBounds.retargetedFill(window.frame, mouse: releasedAt, screens: screens, visible: visible),
                Date().timeIntervalSince(entry.lastNudge ?? .distantPast) > 5 {
                 log("Füllen auf dem Bildschirm der Maus: \(f(window.frame)) → \(f(fill))")
                 setFrame(fill, of: window.element)
                 tracked[index].lastFrame = fill
                 tracked[index].lastNudge = Date()
+                tracked[index].dragged = false
                 continue
             }
+            if entry.calm >= 3 { tracked[index].dragged = false }
             // 1. Zwischen zwei Bildschirmen (länger so liegengeblieben; „gepresste“ Fenster schon nach 2 s): ganz auf den passenden Bildschirm
             if entry.calm >= (ChromeBounds.isSqueezed(window.frame, screens: screens, visible: visible) ? 2 : 5) {
                 let snapped = ChromeBounds.snapped(window.frame, screens: screens, visible: visible, mouse: entry.lastMouse)
